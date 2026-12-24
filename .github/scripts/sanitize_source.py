@@ -1,55 +1,51 @@
 #!/usr/bin/env python3
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
-import os, re, sys
+import os, sys
 
 archive = Path(sys.argv[1])
 tmp = archive.with_suffix(".sanitized.zip")
 gradle_path = "app/build.gradle.kts"
 manifest_path = "app/src/main/AndroidManifest.xml"
+gradle = """plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+}
 
-with ZipFile(archive) as src:
-    files = [
-        (info, src.read(info.filename))
-        for info in src.infolist()
-        if Path(info.filename).name.lower() not in {"bp.keystore", "bp.jks"}
-    ]
+android {
+    val releaseStorePath = System.getenv("BP_KEYSTORE_PATH")
+    val releaseStorePassword = System.getenv("BP_STORE_PASSWORD")
+    val releaseAlias = System.getenv("BP_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("BP_KEY_PASSWORD")
+    val hasReleaseSigning = listOf(
+        releaseStorePath, releaseStorePassword, releaseAlias, releaseKeyPassword
+    ).all { !it.isNullOrBlank() }
 
-names = {info.filename for info, _ in files}
-if gradle_path not in names or manifest_path not in names:
-    raise SystemExit("Required Android project files were not found in BatteryPro.zip")
+    namespace = "com.batterypro"
+    compileSdk = 36
 
-out = []
-for info, data in files:
-    name = info.filename
-    if name == gradle_path:
-        text = data.decode("utf-8")
+    defaultConfig {
+        applicationId = "com.batterypro"
+        minSdk = 30
+        targetSdk = 34
+        versionCode = 17
+        versionName = "5.2"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
 
-        # Remove every previous copy of the CI signing declarations.
-        text = re.sub(
-            r'(?ms)^\s*val releaseStorePath = System\.getenv\("BP_KEYSTORE_PATH"\)\n'
-            r'\s*val releaseStorePassword = System\.getenv\("BP_STORE_PASSWORD"\)\n'
-            r'\s*val releaseAlias = System\.getenv\("BP_KEY_ALIAS"\)\n'
-            r'\s*val releaseKeyPassword = System\.getenv\("BP_KEY_PASSWORD"\)\n'
-            r'\s*val hasReleaseSigning = listOf\(\n'
-            r'\s*releaseStorePath, releaseStorePassword, releaseAlias, releaseKeyPassword\n'
-            r'\s*\)\.all \{ !it\.isNullOrBlank\(\) \}\n?',
-            "",
-            text
-        )
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("bpRelease") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword!!
+                keyAlias = releaseAlias!!
+                keyPassword = releaseKeyPassword!!
+            }
+        }
+    }
 
-        # Remove any pre-existing signingConfigs block (including embedded passwords).
-        text, count = re.subn(
-            r'(?ms)^\s*signingConfigs\s*\{.*?^\s*\}\s*(?=buildTypes\s*\{)',
-            "",
-            text,
-            count=1
-        )
-        if count != 1:
-            raise SystemExit("Could not locate the original signingConfigs block")
-
-        # Replace the build types block with CI-only release signing.
-        build_types = '''    buildTypes {
+    buildTypes {
         getByName("debug") {
             isDebuggable = true
             isMinifyEnabled = false
@@ -66,74 +62,68 @@ for info, data in files:
                 signingConfig = signingConfigs.getByName("bpRelease")
             }
         }
-    }'''
-        text, count = re.subn(
-            r'(?ms)^\s*buildTypes\s*\{.*?^\s*\}',
-            build_types,
-            text,
-            count=1
-        )
-        if count != 1:
-            raise SystemExit("Could not replace the buildTypes block")
-
-        declarations = '''    val releaseStorePath = System.getenv("BP_KEYSTORE_PATH")
-    val releaseStorePassword = System.getenv("BP_STORE_PASSWORD")
-    val releaseAlias = System.getenv("BP_KEY_ALIAS")
-    val releaseKeyPassword = System.getenv("BP_KEY_PASSWORD")
-    val hasReleaseSigning = listOf(
-        releaseStorePath, releaseStorePassword, releaseAlias, releaseKeyPassword
-    ).all { !it.isNullOrBlank() }
-
-    signingConfigs {
-        if (hasReleaseSigning) {
-            create("bpRelease") {
-                storeFile = file(releaseStorePath!!)
-                storePassword = releaseStorePassword!!
-                keyAlias = releaseAlias!!
-                keyPassword = releaseKeyPassword!!
-            }
-        }
     }
 
-'''
-        if "android {" not in text:
-            raise SystemExit("Android block not found")
-        text = text.replace("android {", "android {\n" + declarations, 1)
-
-        if text.count('val releaseStorePath = System.getenv("BP_KEYSTORE_PATH")') != 1:
-            raise SystemExit("Signing declarations are not unique")
-        if 'storePassword = "batterypro"' in text or 'keyPassword = "batterypro"' in text:
-            raise SystemExit("Hard-coded signing password remains")
-        data = text.encode("utf-8")
-
-    elif name == manifest_path:
-        text = data.decode("utf-8")
-        text = re.sub(
-            r'android:allowBackup="true"',
-            'android:allowBackup="false"',
-            text
-        )
-        if 'android:allowBackup="false"' not in text:
-            text = text.replace(
-                "<application",
-                '<application android:allowBackup="false"',
-                1
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/{AL2.0,LGPL2.1}"
             )
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.libadb.android)
+    implementation(libs.conscrypt.android)
+    implementation(libs.bouncycastle.prov)
+    implementation(libs.bouncycastle.pkix)
+}
+"""
+with ZipFile(archive, "r") as src:
+    items = [(i, src.read(i.filename)) for i in src.infolist()
+             if Path(i.filename).name.lower() not in {"bp.keystore", "bp.jks"}]
+names = {i.filename for i, _ in items}
+if gradle_path not in names or manifest_path not in names:
+    raise SystemExit("Required Android project files missing from source archive")
+out = []
+for info, data in items:
+    if info.filename == gradle_path:
+        data = gradle.encode("utf-8")
+    elif info.filename == manifest_path:
+        text = data.decode("utf-8").replace('android:allowBackup="true"', 'android:allowBackup="false"')
+        if 'android:allowBackup="false"' not in text:
+            text = text.replace("<application", '<application android:allowBackup="false"', 1)
         data = text.encode("utf-8")
-
     out.append((info, data))
-
 with ZipFile(tmp, "w", ZIP_DEFLATED) as dst:
     for info, data in out:
         dst.writestr(info, data)
-
 os.replace(tmp, archive)
-
-with ZipFile(archive) as check:
-    names = check.namelist()
-    if any(Path(n).name.lower() in {"bp.keystore", "bp.jks"} for n in names):
-        raise SystemExit("Embedded signing key still exists in source archive")
-    gradle = check.read(gradle_path).decode("utf-8")
-    if gradle.count('val releaseStorePath = System.getenv("BP_KEYSTORE_PATH")') != 1:
-        raise SystemExit("Final Gradle file has invalid signing declarations")
-print("Sanitized source archive successfully.")
+with ZipFile(archive, "r") as check:
+    if any(Path(n).name.lower() in {"bp.keystore", "bp.jks"} for n in check.namelist()):
+        raise SystemExit("Embedded signing key remains in archive")
+    if check.read(gradle_path).decode("utf-8") != gradle:
+        raise SystemExit("Gradle build file verification failed")
+print("Sanitized source archive and replaced Gradle build file.")
