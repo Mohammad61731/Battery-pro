@@ -1,28 +1,85 @@
 name: Build APK
+
 on:
   push:
   workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      BP_KEYSTORE_BASE64: ${{ secrets.BP_KEYSTORE_BASE64 }}
+      BP_STORE_PASSWORD: ${{ secrets.BP_STORE_PASSWORD }}
+      BP_KEY_ALIAS: ${{ secrets.BP_KEY_ALIAS }}
+      BP_KEY_PASSWORD: ${{ secrets.BP_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -o BatteryPro.zip -d src
+
+      - name: Remove embedded signing key and hard-coded credentials
+        run: python3 .github/scripts/sanitize_source.py BatteryPro.zip
+
+      - name: Commit sanitized source archive
+        run: |
+          if ! git diff --quiet -- BatteryPro.zip; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add BatteryPro.zip
+            git commit -m "security: remove embedded APK signing key"
+            git push
+          fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - name: Android SDK
+
+      - name: Install Android SDK
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" --install "platforms;android-36" "build-tools;36.0.0"
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - run: gradle assembleDebug --no-daemon
+
+      - name: Extract sanitized source
+        run: unzip -o BatteryPro.zip -d src
+
+      - name: Build Debug APK
         working-directory: src
-      - uses: actions/upload-artifact@v4
+        run: gradle assembleDebug --no-daemon
+
+      - name: Prepare release signing key
+        if: ${{ env.BP_KEYSTORE_BASE64 != '' && env.BP_STORE_PASSWORD != '' && env.BP_KEY_ALIAS != '' && env.BP_KEY_PASSWORD != '' }}
+        run: |
+          echo "$BP_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/batterypro-release.jks"
+          chmod 600 "$RUNNER_TEMP/batterypro-release.jks"
+          echo "BP_KEYSTORE_PATH=$RUNNER_TEMP/batterypro-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed Release APK
+        if: ${{ env.BP_KEYSTORE_BASE64 != '' && env.BP_STORE_PASSWORD != '' && env.BP_KEY_ALIAS != '' && env.BP_KEY_PASSWORD != '' }}
+        working-directory: src
+        run: gradle assembleRelease --no-daemon
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
         with:
-          name: BatteryPro-APK
+          name: BatteryPro-Debug-APK
           path: src/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload signed Release APK
+        if: ${{ env.BP_KEYSTORE_BASE64 != '' && env.BP_STORE_PASSWORD != '' && env.BP_KEY_ALIAS != '' && env.BP_KEY_PASSWORD != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: BatteryPro-Release-APK
+          path: src/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/batterypro-release.jks"
