@@ -61,6 +61,35 @@ for info, data in files:
     }''',
             text, count=1, flags=re.S
         )
+
+# Normalize signing environment declarations after reprocessing an already-patched archive.
+decl = """    val releaseStorePath = System.getenv("BP_KEYSTORE_PATH")
+    val releaseStorePassword = System.getenv("BP_STORE_PASSWORD")
+    val releaseAlias = System.getenv("BP_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("BP_KEY_PASSWORD")
+    val hasReleaseSigning = listOf(
+        releaseStorePath, releaseStorePassword, releaseAlias, releaseKeyPassword
+    ).all { !it.isNullOrBlank() }
+"""
+decl_pattern = re.compile(
+    r'(?ms)^\s*val releaseStorePath = System\.getenv\("BP_KEYSTORE_PATH"\)\n'
+    r'\s*val releaseStorePassword = System\.getenv\("BP_STORE_PASSWORD"\)\n'
+    r'\s*val releaseAlias = System\.getenv\("BP_KEY_ALIAS"\)\n'
+    r'\s*val releaseKeyPassword = System\.getenv\("BP_KEY_PASSWORD"\)\n'
+    r'\s*val hasReleaseSigning = listOf\(\n'
+    r'\s*releaseStorePath, releaseStorePassword, releaseAlias, releaseKeyPassword\n'
+    r'\s*\)\.all \{ !it\.isNullOrBlank\(\) \}\n?'
+)
+text = decl_pattern.sub("", text)
+if "android {" not in text:
+    raise SystemExit("Android block not found while normalizing signing declarations")
+text = text.replace("android {", "android {\n" + decl, 1)
+if text.count('val releaseStorePath = System.getenv("BP_KEYSTORE_PATH")') != 1:
+    raise SystemExit("Signing environment declarations are not unique")
+if text.count("val hasReleaseSigning = listOf(") != 1:
+    raise SystemExit("Release signing condition is not unique")
+data = text.encode("utf-8")
+
         if 'create("bp")' in text or 'storePassword = "batterypro"' in text or 'keyPassword = "batterypro"' in text:
             raise SystemExit("Could not remove hard-coded signing credentials")
         if 'getByName("release")' not in text or 'BP_KEYSTORE_PATH' not in text:
