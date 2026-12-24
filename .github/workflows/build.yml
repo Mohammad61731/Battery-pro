@@ -61,7 +61,9 @@ jobs:
       - name: Prepare release signing key
         if: steps.signing.outputs.available == 'true'
         run: |
-          printf '%s' "$BP_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/batterypro-release.jks"
+          printf '%s' "$BP_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/batterypro-release.jks"
+          test -s "$RUNNER_TEMP/batterypro-release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/batterypro-release.jks" -storepass "$BP_STORE_PASSWORD" -alias "$BP_KEY_ALIAS" >/dev/null
           chmod 600 "$RUNNER_TEMP/batterypro-release.jks"
           echo "BP_KEYSTORE_PATH=$RUNNER_TEMP/batterypro-release.jks" >> "$GITHUB_ENV"
       - name: Build signed Release APK
