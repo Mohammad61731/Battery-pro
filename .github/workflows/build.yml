@@ -58,26 +58,41 @@ jobs:
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Prepare release signing key
+      - name: Prepare and validate release signing key
+        id: prepare_key
         if: steps.signing.outputs.available == 'true'
+        continue-on-error: true
         run: |
+          set +e
           printf '%s' "$BP_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/batterypro-release.jks"
-          test -s "$RUNNER_TEMP/batterypro-release.jks"
-          keytool -list -keystore "$RUNNER_TEMP/batterypro-release.jks" -storepass "$BP_STORE_PASSWORD" -alias "$BP_KEY_ALIAS" >/dev/null
+          decode_status=$?
+          if [ "$decode_status" -ne 0 ] || [ ! -s "$RUNNER_TEMP/batterypro-release.jks" ]; then
+            echo "result=decode_failed" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release keystore Base64 could not be decoded."
+            exit 0
+          fi
+          keytool -list -keystore "$RUNNER_TEMP/batterypro-release.jks" -storepass "$BP_STORE_PASSWORD" -alias "$BP_KEY_ALIAS" >/dev/null 2>&1
+          if [ "$?" -ne 0 ]; then
+            echo "result=credentials_mismatch" >> "$GITHUB_OUTPUT"
+            echo "::warning::Keystore decoded, but password or alias did not validate."
+            exit 0
+          fi
           chmod 600 "$RUNNER_TEMP/batterypro-release.jks"
+          echo "result=valid" >> "$GITHUB_OUTPUT"
           echo "BP_KEYSTORE_PATH=$RUNNER_TEMP/batterypro-release.jks" >> "$GITHUB_ENV"
       - name: Build signed Release APK
-        if: steps.signing.outputs.available == 'true'
+        if: steps.signing.outputs.available == 'true' && steps.prepare_key.outputs.result == 'valid'
         working-directory: src
         run: gradle assembleRelease --no-daemon
       - name: Upload Debug APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: BatteryPro-Debug-APK
           path: src/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Upload signed Release APK
-        if: steps.signing.outputs.available == 'true'
+        if: steps.signing.outputs.available == 'true' && steps.prepare_key.outputs.result == 'valid'
         uses: actions/upload-artifact@v4
         with:
           name: BatteryPro-Release-APK
