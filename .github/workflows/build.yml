@@ -62,6 +62,10 @@ jobs:
 
       - name: Build signed Release APK
         if: ${{ env.BP_RELEASE_KEYSTORE_BASE64 != '' && env.BP_RELEASE_STORE_PASSWORD != '' && env.BP_RELEASE_KEY_ALIAS != '' && env.BP_RELEASE_KEY_PASSWORD != '' }}
+        env:
+          BP_STORE_PASSWORD: ${{ env.BP_RELEASE_STORE_PASSWORD }}
+          BP_KEY_ALIAS: ${{ env.BP_RELEASE_KEY_ALIAS }}
+          BP_KEY_PASSWORD: ${{ env.BP_RELEASE_KEY_PASSWORD }}
         working-directory: src
         run: gradle assembleRelease --no-daemon
 
