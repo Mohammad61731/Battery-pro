@@ -11,10 +11,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      BP_KEYSTORE_BASE64: \${{ secrets.BP_KEYSTORE_BASE64 }}
-      BP_STORE_PASSWORD: \${{ secrets.BP_STORE_PASSWORD }}
-      BP_KEY_ALIAS: \${{ secrets.BP_KEY_ALIAS }}
-      BP_KEY_PASSWORD: \${{ secrets.BP_KEY_PASSWORD }}
+      BP_KEYSTORE_BASE64: ${{ secrets.BP_KEYSTORE_BASE64 }}
+      BP_STORE_PASSWORD: ${{ secrets.BP_STORE_PASSWORD }}
+      BP_KEY_ALIAS: ${{ secrets.BP_KEY_ALIAS }}
+      BP_KEY_PASSWORD: ${{ secrets.BP_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - name: Sanitize source archive and normalize Gradle
@@ -48,10 +48,10 @@ jobs:
       - name: Check release signing secrets
         id: signing
         env:
-          KS: \${{ secrets.BP_KEYSTORE_BASE64 }}
-          SP: \${{ secrets.BP_STORE_PASSWORD }}
-          KA: \${{ secrets.BP_KEY_ALIAS }}
-          KP: \${{ secrets.BP_KEY_PASSWORD }}
+          KS: ${{ secrets.BP_KEYSTORE_BASE64 }}
+          SP: ${{ secrets.BP_STORE_PASSWORD }}
+          KA: ${{ secrets.BP_KEY_ALIAS }}
+          KP: ${{ secrets.BP_KEY_PASSWORD }}
         run: |
           if [ -n "$KS" ] && [ -n "$SP" ] && [ -n "$KA" ] && [ -n "$KP" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
