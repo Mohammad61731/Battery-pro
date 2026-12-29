@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
-import os, sys
+import os, re, sys
 
 archive = Path(sys.argv[1])
 tmp = archive.with_suffix(".sanitized.zip")
@@ -107,6 +107,16 @@ with ZipFile(archive, "r") as src:
 names = {i.filename for i, _ in items}
 if gradle_path not in names or manifest_path not in names:
     raise SystemExit("Required Android project files missing from source archive")
+# The version comes from the uploaded archive; only plain numbers are accepted.
+for info, data in items:
+    if info.filename == gradle_path:
+        original = data.decode("utf-8")
+        code = re.search(r'^\s*versionCode\s*=\s*(\d+)\s*$', original, re.M)
+        name = re.search(r'^\s*versionName\s*=\s*"(\d+(?:\.\d+)*)"\s*$', original, re.M)
+        if not code or not name:
+            raise SystemExit("versionCode/versionName not found in source archive")
+        gradle = gradle.replace("versionCode = 17", "versionCode = " + code.group(1))
+        gradle = gradle.replace('versionName = "5.2"', 'versionName = "' + name.group(1) + '"')
 out = []
 for info, data in items:
     if info.filename == gradle_path:
